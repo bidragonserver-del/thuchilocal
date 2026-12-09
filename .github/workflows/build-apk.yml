@@ -1,61 +1,58 @@
-name: Build Rais Wallet APK
+name: Build APK
 
 on:
-  workflow_dispatch:
   push:
     branches: [main, master]
-
-permissions:
-  contents: read
+  workflow_dispatch:
 
 jobs:
-  build:
+  apk:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Locate Flutter project
-        shell: bash
+      - name: Unpack moneyflow-project.zip
         run: |
-          if [ -f "pubspec.yaml" ]; then
-            PROJECT_DIR="."
-          else
-            PROJECT_DIR="$(find . -mindepth 2 -maxdepth 4 -type f -name pubspec.yaml -not -path '*/.dart_tool/*' -print -quit | xargs -r dirname)"
-          fi
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: Không tìm thấy pubspec.yaml. Hãy upload thư mục project Flutter (có pubspec.yaml, lib/ và android/) lên repository." >&2
-            exit 1
-          fi
-          echo "FLUTTER_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Flutter project found at: $PROJECT_DIR"
+          test -f moneyflow-project.zip
+          mkdir -p app
+          unzip -o moneyflow-project.zip -d app
+          test -f app/package.json
 
-      - name: Set up Flutter
-        uses: subosito/flutter-action@v2
+      - uses: actions/setup-node@v4
         with:
-          channel: stable
-          flutter-version: '3.24.5'
-          cache: true
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Install dependencies
-        working-directory: ${{ env.FLUTTER_PROJECT_DIR }}
-        run: flutter pub get
+        working-directory: app
+        run: npm ci
 
-      - name: Generate Android launcher icons
-        working-directory: ${{ env.FLUTTER_PROJECT_DIR }}
-        run: dart run flutter_launcher_icons
+      - name: Build web app
+        working-directory: app
+        run: npm run build
 
-      - name: Analyze Flutter project
-        working-directory: ${{ env.FLUTTER_PROJECT_DIR }}
-        run: flutter analyze
+      - name: Pack web assets for Capacitor
+        working-directory: app
+        run: node scripts/pack-www.mjs
 
-      - name: Build release APK
-        working-directory: ${{ env.FLUTTER_PROJECT_DIR }}
-        run: flutter build apk --release
+      - name: Sync Android project
+        working-directory: app
+        run: npx cap sync android
 
-      - name: Upload APK artifact
+      - name: Build debug APK
+        working-directory: app/android
+        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Rais-Wallet-APK
-          path: ${{ env.FLUTTER_PROJECT_DIR }}/build/app/outputs/flutter-apk/app-release.apk
+          name: moneyflow-debug-apk
+          path: app/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
